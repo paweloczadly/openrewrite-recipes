@@ -455,6 +455,46 @@ public class AddImportBlockTest implements RewriteTest {
     }
 
     @Test
+    void shouldChooseOneMatchingFileByPathRegardlessOfInputOrder() {
+        String input = "locals { enabled = true }";
+        String block = """
+            import {
+              to = example.item
+              id = "abc"
+            }
+            """;
+        rewriteRun(
+            spec -> spec.recipe(new AddImportBlock("example.item", "abc", "**/app-*.tf")),
+            hcl(block.replace("abc", "other"), spec -> spec.path("dev/app-z.tf")),
+            hcl(block, spec -> spec.path("dev/excluded.tf")),
+            hcl(input, input + "\n\n" + block, spec -> spec.path("dev/app-a.tf"))
+        );
+    }
+
+    @Test
+    void shouldRecognizeAnImportInAnotherFileOfTheSameModule() {
+        rewriteRun(
+            spec -> spec.recipe(new AddImportBlock(
+                "app", "acme/app/cloud", "1.0.0", "module.app.example.item", "abc", null
+            )),
+            hcl(
+                """
+                module "app" {
+                  source  = "acme/app/cloud"
+                  version = "1.0.0"
+                }
+                """, spec -> spec.path("main.tf")),
+            hcl(
+                """
+                import {
+                  id = "abc"
+                  to = module.app.example.item
+                }
+                """, spec -> spec.path("imports.tf"))
+        );
+    }
+
+    @Test
     void shouldNotAddDuplicateImportBlockWhenAlreadyExists() {
         rewriteRun(
             hcl(
