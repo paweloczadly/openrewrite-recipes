@@ -231,6 +231,29 @@ public class AddMovedBlockTest implements RewriteTest {
     }
 
     @Test
+    void shouldOnlySuppressAnEquivalentMoveInItsOwnDirectory() {
+        String module = """
+            module "app" {
+              source = "./app"
+            }
+            """;
+        String move = """
+            moved {
+              from = module.app.old.item
+              to   = module.app.new.item
+            }
+            """;
+        rewriteRun(
+            spec -> spec.recipe(new AddMovedBlock(
+                "app", "./app", null, "module.app.old.item", "module.app.new.item", null
+            )),
+            hcl(module, spec -> spec.path("dev/main.tf")),
+            hcl(move, spec -> spec.path("dev/moved.tf")),
+            hcl(module, module + "\n" + move, spec -> spec.path("prod/main.tf"))
+        );
+    }
+
+    @Test
     void shouldNotAddDuplicateMovedBlockWhenAlreadyExists() {
         rewriteRun(
             hcl(

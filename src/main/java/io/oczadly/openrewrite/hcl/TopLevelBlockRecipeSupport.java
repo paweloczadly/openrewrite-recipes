@@ -3,6 +3,7 @@ package io.oczadly.openrewrite.hcl;
 import io.oczadly.openrewrite.hcl.utils.ModuleBlockPredicates;
 import io.oczadly.openrewrite.hcl.utils.PropertyPlaceholderResolver;
 import io.oczadly.openrewrite.hcl.utils.VersionConstraintMatcher;
+import lombok.Value;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.openrewrite.*;
@@ -22,6 +23,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 final class TopLevelBlockRecipeSupport {
 
@@ -30,13 +35,54 @@ final class TopLevelBlockRecipeSupport {
     private TopLevelBlockRecipeSupport() {
     }
 
+    @Value
+    private static class Target {
+        String path;
+        UUID id;
+    }
+
+    static final class ScanState {
+        private final Set<String> existing = ConcurrentHashMap.newKeySet();
+        private final ConcurrentMap<String, Target> targets = new ConcurrentHashMap<>();
+
+        void record(Hcl.ConfigFile file, boolean equivalent, boolean matchesModule) {
+            String path = file.getSourcePath().toString();
+            String directory = ProviderRecipeSupport.directoryOf(path);
+            if (equivalent) {
+                existing.add(directory);
+            } else if (matchesModule) {
+                targets.merge(directory, new Target(path, file.getId()),
+                    (a, b) -> a.path.compareTo(b.path) <= 0 ? a : b);
+            }
+        }
+
+        TreeVisitor<?, ExecutionContext> insertionVisitor(String blockType, String blockBody) {
+            HclParser parser = HclParser.builder().build();
+            String blockText = renderBlockText(blockType, blockBody);
+            return new HclVisitor<ExecutionContext>() {
+                @Override
+                public @NonNull Hcl visitConfigFile(Hcl.@NonNull ConfigFile file, ExecutionContext ctx) {
+                    String path = file.getSourcePath().toString();
+                    String directory = ProviderRecipeSupport.directoryOf(path);
+                    Target target = targets.get(directory);
+                    if (target == null || existing.contains(directory) || !target.id.equals(file.getId())) {
+                        return file;
+                    }
+                    Hcl.ConfigFile modified = appendBlock(file, parser, blockText);
+                    doAfterVisit(new SpacesVisitor<>(SpacesStyle.DEFAULT, modified));
+                    return modified;
+                }
+            };
+        }
+    }
 
     static TreeVisitor<?, ExecutionContext> topLevelBlockVisitor(String blockType,
                                                                  String blockBody,
                                                                  @Nullable String moduleName,
                                                                  @Nullable String source,
                                                                  @Nullable String version,
-                                                                 @Nullable String filePattern) {
+                                                                 @Nullable String filePattern,
+                                                                 @Nullable ScanState scan) {
         // Build one parser per visitor instance and reuse it for all parses within this run.
         HclParser parser = HclParser.builder().build();
         String normalizedModuleName = resolveOptionalFilterValue(moduleName, "moduleName");
@@ -54,23 +100,18 @@ final class TopLevelBlockRecipeSupport {
                 public @NonNull Hcl visitConfigFile(Hcl.@NonNull ConfigFile configFile, ExecutionContext ctx) {
                     Hcl.ConfigFile visited = (Hcl.ConfigFile) super.visitConfigFile(configFile, ctx);
 
-                    if (hasModuleFilter && !containsMatchingModule(visited, normalizedModuleName, normalizedSource, normalizedVersion)) {
+                    boolean matches = !hasModuleFilter || containsMatchingModule(
+                        visited, normalizedModuleName, normalizedSource, normalizedVersion);
+                    if (scan != null) {
+                        // A sibling can contain the block without containing the module declaration.
+                        scan.record(visited, containsEquivalentBlock(visited, candidateBlock), matches);
+                        return visited;
+                    }
+                    if (!matches || containsEquivalentBlock(visited, candidateBlock)) {
                         return visited;
                     }
 
-                    if (containsEquivalentBlock(visited, candidateBlock)) {
-                        return visited;
-                    }
-
-                    // Create a fresh block instance for each insertion to keep Tree IDs unique across files.
-                    Hcl.Block blockToAdd = parseBlock(parser, blockText).withPrefix(Space.EMPTY);
-                    List<BodyContent> newBody = new ArrayList<>(visited.getBody());
-                    if (!newBody.isEmpty()) {
-                        blockToAdd = blockToAdd.withPrefix(Space.format("\n\n"));
-                    }
-                    newBody.add(blockToAdd);
-
-                    Hcl.ConfigFile modified = visited.withBody(newBody);
+                    Hcl.ConfigFile modified = appendBlock(visited, parser, blockText);
                     doAfterVisit(new SpacesVisitor<>(SpacesStyle.DEFAULT, modified));
                     return modified;
                 }
@@ -150,6 +191,14 @@ final class TopLevelBlockRecipeSupport {
 
             }
         );
+    }
+
+    private static Hcl.ConfigFile appendBlock(Hcl.ConfigFile file, HclParser parser, String blockText) {
+        // Each insertion needs fresh tree IDs.
+        Hcl.Block block = parseBlock(parser, blockText);
+        List<BodyContent> body = new ArrayList<>(file.getBody());
+        body.add(block.withPrefix(body.isEmpty() ? Space.EMPTY : Space.format("\n\n")));
+        return file.withBody(body);
     }
 
     static @Nullable String normalizeNullable(@Nullable String value) {

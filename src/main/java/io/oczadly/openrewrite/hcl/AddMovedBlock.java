@@ -2,6 +2,7 @@ package io.oczadly.openrewrite.hcl;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.oczadly.openrewrite.hcl.TopLevelBlockRecipeSupport.ScanState;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
 import org.jspecify.annotations.NonNull;
@@ -9,13 +10,13 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.openrewrite.ExecutionContext;
 import org.openrewrite.Option;
-import org.openrewrite.Recipe;
+import org.openrewrite.ScanningRecipe;
 import org.openrewrite.TreeVisitor;
 import org.openrewrite.Validated;
 
 @Value
 @EqualsAndHashCode(callSuper = false)
-public class AddMovedBlock extends Recipe {
+public class AddMovedBlock extends ScanningRecipe<ScanState> {
 
     @Option(displayName = "Module name", description = "Optional module block name filter; recipe applies only in files containing a matching module", required = false)
     @Nullable
@@ -75,8 +76,19 @@ public class AddMovedBlock extends Recipe {
     }
 
     @Override
-    public @NonNull TreeVisitor<?, ExecutionContext> getVisitor() {
-        return TopLevelBlockRecipeSupport.topLevelBlockVisitor("moved", buildBlockBody(), moduleName, source, version, filePattern);
+    public @NonNull ScanState getInitialValue(ExecutionContext ctx) {
+        return new ScanState();
+    }
+
+    @Override
+    public @NonNull TreeVisitor<?, ExecutionContext> getScanner(ScanState acc) {
+        return TopLevelBlockRecipeSupport.topLevelBlockVisitor(
+            "moved", buildBlockBody(), moduleName, source, version, filePattern, acc);
+    }
+
+    @Override
+    public @NonNull TreeVisitor<?, ExecutionContext> getVisitor(ScanState acc) {
+        return acc.insertionVisitor("moved", buildBlockBody());
     }
 
     @Override

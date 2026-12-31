@@ -76,7 +76,7 @@ public class AddRemovedBlock extends Recipe {
 
     @Override
     public @NonNull TreeVisitor<?, ExecutionContext> getVisitor() {
-        return TopLevelBlockRecipeSupport.topLevelBlockVisitor("removed", buildBlockBody(), moduleName, source, version, filePattern);
+        return TopLevelBlockRecipeSupport.topLevelBlockVisitor("removed", buildBlockBody(), moduleName, source, version, filePattern, null);
     }
 
     @Override

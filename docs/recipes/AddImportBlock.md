@@ -4,6 +4,11 @@
 
 Adds a top-level `import` block to OpenTofu configuration files.
 
+Only one `import` block is added per directory. An equivalent block in any file
+matching `filePattern` in that directory prevents insertion, even when the module
+is declared in a different file. Otherwise the first matching file by path that
+satisfies the module filters receives the block.
+
 ## Recipe source
 
 [AddImportBlock.java](../../src/main/java/io/oczadly/openrewrite/hcl/AddImportBlock.java)
